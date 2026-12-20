@@ -1,6 +1,6 @@
-# Jamf Connect Pulse - Troubleshooting Script (JCP)
+# Jamf Connect Pulse (JCP) - A Troubleshooting Script
 
-> **BETA:** this script is under active development. Test it on a non-production Mac before relying on it.
+> **BETA:** This script is under active development. Test it on a non-production Mac before relying on it.
 
 **Troubleshooting and pre-deployment validation tool for Jamf Connect environments**
 
