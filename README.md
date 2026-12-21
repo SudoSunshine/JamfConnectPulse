@@ -1,14 +1,15 @@
 # Jamf Connect Pulse (JCP) - A Troubleshooting Script
 
+![Status](https://img.shields.io/badge/status-BETA-orange.svg)
+![Version](https://img.shields.io/badge/version-2.0.0-green.svg)
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
+![Shell](https://img.shields.io/badge/shell-bash-yellow.svg)
+![macOS](https://img.shields.io/badge/macOS-13.0+-blue.svg)
+![Jamf Pro](https://img.shields.io/badge/Jamf%20Pro-10.32+-orange.svg)
+
 > **BETA:** This script is under active development. Test it on a non-production Mac before relying on it.
 
 **Troubleshooting and pre-deployment validation tool for Jamf Connect environments**
-
-![Status](https://img.shields.io/badge/status-BETA-orange.svg)
-![Version](https://img.shields.io/badge/version-2.0.0-blue.svg)
-![License](https://img.shields.io/badge/license-MIT-green.svg)
-![macOS](https://img.shields.io/badge/macOS-13%2B-success.svg)
-![Shell](https://img.shields.io/badge/shell-bash%203.2-yellow.svg)
 
 ---
 
