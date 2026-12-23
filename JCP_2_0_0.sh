@@ -1,11 +1,19 @@
 #!/bin/bash
-# Jamf Connect Troubleshooting Script
-# Version: 2.0.0 (BETA)
-# Status: BETA. Test on a non-production Mac before relying on it.
-# Last Updated: 12/20/2026
-# Author: Ellie Romero
 #
-# Features (menu order):
+# JCP_2_0_0.sh
+#
+# Author:   Ellie Romero (https://github.com/SudoSunshine)
+# Version:  2.0.0 (BETA)
+# Updated:  2026-12-20
+#
+# Jamf Connect Pulse: an interactive troubleshooting menu for Jamf Connect. Checks
+# the app and license, inspects profiles, collects logs and fixes common problems.
+# BETA: test on a non-production Mac before relying on it.
+#
+# Run:      sudo ./JCP_2_0_0.sh     (add --debug or -d for trace output; --help shows usage)
+# Requires: macOS 13.0 or later. Root is needed for most menu items.
+#
+# Menu (in order):
 #    1.  Check App Status (JCMB/JCLW, LaunchAgent, PAM, Daemon, Login Window, Kerberos)
 #    2.  Validate License (status, expiration, grace period, PI110629)
 #    3.  Inspect Profiles (installed Menu Bar/Login Window, authchanger, check a file before deploying)
@@ -23,10 +31,23 @@
 #   15.  Update Jamf Connect
 #   16.  Uninstall Jamf Connect
 #   17.  Exit
+#
+# Exit codes:
+#   0  Normal exit, or --help
+#   1  Not run as root
+################################################################################
+#   10.  Fix Authorization Database
+#   11.  Modify Login Window (enable/disable)
+#   12.  Privilege Elevation Control
+#   13.  User Analysis (JC migration, mobile accounts, MDM status)
+#   14.  Documentation & Resources
+#   15.  Update Jamf Connect
+#   16.  Uninstall Jamf Connect
+#   17.  Exit
 
-##############################################################################
-# Global Colors
-##############################################################################
+# ============================================================================
+# 1. Settings
+# ============================================================================
 red='\033[0;31m'
 green='\033[0;32m'
 yellow='\033[1;33m'
@@ -34,9 +55,6 @@ purple='\033[0;35m'
 cyan='\033[0;36m'
 nc='\033[0m' # no color
 
-##############################################################################
-# Script Metadata / Globals
-##############################################################################
 readonly SCRIPT_VERSION="2.0.0"
 readonly MIN_OS_VERSION="13.0"
 DEBUG_MODE=0
@@ -67,11 +85,13 @@ TIMESTAMP="$(date +"%Y-%m-%d_%H-%M-%S")"
 # URLs
 readonly JAMF_ACCOUNT_URL="https://account.jamf.com/"
 
-##############################################################################
-# Jamf Connect Classic vs SSP Threshold + Helpers
-##############################################################################
 readonly THRESHOLD="2.45.1"  # Classic cutoff - versions above this are SSP/Stand-alone
 
+# ============================================================================
+# 2. Helpers
+# ============================================================================
+# 2.1 version_gt: return 0 if version V1 is newer than version V2.
+# Args: V1, V2.
 version_gt() {
   # Returns true (0) if $1 > $2 using semantic version comparison
   local v1="$1" v2="$2"
@@ -83,6 +103,7 @@ version_gt() {
   fi
 }
 
+# 2.2 get_ver: print the app version from a plist. Args: plist path.
 get_ver() {
   # Safely read CFBundleShortVersionString from a plist if it exists
   local plist="$1"
@@ -91,6 +112,7 @@ get_ver() {
   fi
 }
 
+# 2.3 classify_jclw: print Stand-alone or Classic for a Login Window version. Args: version.
 classify_jclw() {
   # Classify Jamf Connect Login Window as Stand-alone vs Classic using THRESHOLD
   # Versions > 2.45.1 are Stand-alone
@@ -102,9 +124,7 @@ classify_jclw() {
   fi
 }
 
-##############################################################################
 # Jamf Connect App / JCMB / JCLW Paths
-##############################################################################
 # Menu Bar (JCMB)
 # JC 3.0+ menu bar is embedded within Self Service+
 readonly SSP_MB_PLIST="/Applications/Self Service+.app/Contents/MacOS/Jamf Connect.app/Contents/Info.plist"
@@ -117,15 +137,12 @@ readonly JCLW_BUNDLE_PLIST="/Library/Security/SecurityAgentPlugins/JamfConnectLo
 # JC 2.x can also provide version info from the main app
 readonly LEGACY_JC_PLIST="/Applications/Jamf Connect.app/Contents/Info.plist"
 
-##############################################################################
-# JCMB / JCLW Detection Helpers
-##############################################################################
-# EA-Style Active/Inactive Detection Helpers
+# 2.4 active_if: print Active if the two values match, otherwise Inactive. Args: actual, expected.
 active_if() { [ "$1" = "$2" ] && echo Active || echo Inactive; }  # ACTUAL EXPECTED
 
-##############################################################################
 
-# Check which JCMB LaunchDaemon is loaded (returns: "ssp", "legacy", or "none")
+# 2.5 check_jcmb_active: Check which JCMB LaunchDaemon is loaded (returns: "ssp", "legacy", or
+#     "none")
 check_jcmb_active() {
   # Check if SSP daemon is loaded
   if launchd_loaded com.jamf.connect.daemon.ssp; then
@@ -143,7 +160,8 @@ check_jcmb_active() {
   echo "none"
 }
 
-# Check which JCLW is registered in authorization database (returns: "bundle", "legacy", or "none")
+# 2.6 check_jclw_active: Check which JCLW is registered in authorization database (returns:
+#     "bundle", "legacy", or "none")
 check_jclw_active() {
   # Get the full authdb mechanisms list
   local authdb_output
@@ -172,7 +190,7 @@ check_jclw_active() {
   fi
 }
 
-# EA-Style JCMB detection with Active/Inactive status
+# 2.7 detect_jcmb_status_ea: EA-Style JCMB detection with Active/Inactive status
 # Menu Bar as "JCMB <SSP|Classic> <ver> (Active|Inactive)". Active means its own daemon is loaded.
 detect_jcmb_status_ea() {
   local ssp_ver classic_ver legacy_ssp out daemon
@@ -196,7 +214,7 @@ detect_jcmb_status_ea() {
   echo "$out"
 }
 
-# EA-Style JCLW detection with Active/Inactive status
+# 2.8 detect_jclw_status_ea: EA-Style JCLW detection with Active/Inactive status
 # Login Window as "JCLW <Stand-alone|Classic> <ver> (Active|Inactive)". Active means it is registered in the authdb.
 detect_jclw_status_ea() {
   local bundle_ver legacy_ver loc out
@@ -217,9 +235,7 @@ detect_jclw_status_ea() {
   echo "$out"
 }
 
-##############################################################################
-# Generic Helpers
-##############################################################################
+# 2.9 days_between: print the whole days from one date to another. Args: start, end (YYYY-MM-DD).
 days_between() {
   # days_between "YYYY-MM-DD" "YYYY-MM-DD" -> whole days from start to end
   # Plain date(1), not python3: on a stock Mac python3 can trigger the Command Line Tools prompt.
@@ -233,12 +249,13 @@ days_between() {
   echo $(( (e_epoch - s_epoch) / 86400 ))
 }
 
-# Console user (the person at the screen). Empty if nobody is logged in.
+# 2.10 console_user: Console user (the person at the screen). Empty if nobody is logged in.
 console_user() {
   scutil <<< "show State:/Users/ConsoleUser" | awk '/Name :/ && ! /loginwindow/ { print $3 }'
 }
 
-# Per-user state (Kerberos tickets, keychain) belongs to the console user, not root.
+# 2.11 as_console_user: Per-user state (Kerberos tickets, keychain) belongs to the console user, not
+#     root.
 as_console_user() {
   local u
   u="$(console_user)"
@@ -246,7 +263,8 @@ as_console_user() {
   sudo -u "$u" "$@"
 }
 
-# Opens a file or URL in the console user's GUI session. Plain `open` run as root lands in no visible session.
+# 2.12 open_for_console: Opens a file or URL in the console user's GUI session. Plain `open` run as
+#     root lands in no visible session.
 open_for_console() {
   local u
   u="$(console_user)"
@@ -254,19 +272,21 @@ open_for_console() {
   launchctl asuser "$(id -u "$u")" sudo -u "$u" /usr/bin/open "$@"
 }
 
-# Is a launchd job loaded? (launchctl list columns: PID Status Label)
+# 2.13 launchd_loaded: Is a launchd job loaded? (launchctl list columns: PID Status Label)
 launchd_loaded() { launchctl list 2>/dev/null | awk -v l="$1" '$3 == l { found = 1 } END { exit !found }'; }
 
-# One attribute of a local directory record. Keeps the whole value (awk '{print $2}' cuts at the first space)
+# 2.14 dscl_attr: One attribute of a local directory record. Keeps the whole value (awk '{print $2}'
+#     cuts at the first space)
 dscl_attr() { dscl . -read "/Users/$1" "$2" 2>/dev/null | sed -n "s/^$2: //p"; }
 
-# Home directory of a local user (awk '{print $2}' would cut paths that contain spaces)
+# 2.15 user_home_of: Home directory of a local user (awk '{print $2}' would cut paths that contain
+#     spaces)
 user_home_of() { dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | sed 's/^NFSHomeDirectory: //'; }
 
-# Yes/no prompt. Only y or Y counts as yes; Ctrl-D counts as no.
+# 2.16 confirm: Yes/no prompt. Only y or Y counts as yes; Ctrl-D counts as no.
 confirm() { local answer; read -r -p "$1" answer; [[ "$answer" =~ ^[Yy]$ ]]; }
 
-# Asks where to save logs (blank = default). Prints the new folder, or fails.
+# 2.17 prompt_log_dir: Asks where to save logs (blank = default). Prints the new folder, or fails.
 prompt_log_dir() {
   local dir
   read -r -p "Directory to save logs (default: ${LOG_BASE}): " dir
@@ -284,7 +304,8 @@ prompt_log_dir() {
   echo "$dir"
 }
 
-# Unloads a LaunchAgent in the console user's session (uid 0 = nobody logged in), then deletes its plist
+# 2.18 remove_launchagent: Unloads a LaunchAgent in the console user's session (uid 0 = nobody
+#     logged in), then deletes its plist
 remove_launchagent() {  # PLIST UID
   [ -f "$1" ] || return 0
   echo "Removing $1..."
@@ -295,9 +316,7 @@ remove_launchagent() {  # PLIST UID
 # System accounts to exclude from user checks (customizable for your environment)
 readonly SYSTEM_ACCOUNTS=("jamfManagement" "_mbsetupuser" "root" "daemon" "nobody")
 
-##############################################################################
-# EA TEMPLATE ENHANCEMENTS - Helper Functions
-##############################################################################
+# 2.19 is_system_account: return 0 if the user is a macOS system account. Args: user name.
 is_system_account() {
   # Check if a user is a system/management account that should be excluded
   local user="$1"
@@ -309,6 +328,9 @@ is_system_account() {
   return 1  # Not system account
 }
 
+# 2.20 check_jamf_connect_attributes: return 0 if the user has Jamf Connect attributes. Args: user
+#     name.
+# Also sets the JC_ATTR_* variables with the details.
 check_jamf_connect_attributes() {
   # ENHANCED: Check ALL Jamf Connect attributes for comprehensive detection
   # Returns: 0 if user is JC user, 1 if not
@@ -339,6 +361,7 @@ check_jamf_connect_attributes() {
   fi
 }
 
+# 2.21 get_user_aliases: print the record names of a user account. Args: user name.
 get_user_aliases() {
   # Get all aliases for a user account (helpful for troubleshooting)
   local user="$1"
@@ -348,6 +371,8 @@ get_user_aliases() {
   echo "$aliases"
 }
 
+# 2.22 check_mobile_account: return 0 if the account is a mobile (network or AD-bound) account.
+#     Args: user name.
 check_mobile_account() {
   # Check if user is a mobile/network account (AD-bound) using OriginalNodeName
   local user="$1"
@@ -363,31 +388,25 @@ check_mobile_account() {
   fi
 }
 
+# 2.23 get_all_users_with_passwords: print the names of local accounts that have a password set.
 get_all_users_with_passwords() {
   # Get list of all users who have passwords (excludes service accounts)
   dscl . list /Users Password | awk '$2 != "*" {print $1}'
 }
 
-# Cleanup trap
-##############################################################################
 TMP_DIR="$(mktemp -d)"  # private per-user dir; replaces predictable /tmp names
+# 2.24 cleanup: delete the temporary folder. Runs on exit.
 cleanup() {
   rm -rf "$TMP_DIR"
 }
 
 trap cleanup EXIT
 
-##############################################################################
-# Debug Flag
-##############################################################################
 if [[ "$1" == "--debug" || "$1" == "-d" ]]; then
   DEBUG_MODE=1
   set -x
 fi
 
-##############################################################################
-# Root privilege check
-##############################################################################
 if [[ "$1" == "--help" || "$1" == "-h" ]]; then
   echo "Usage: sudo $0 [--debug|-d]"
   echo "Interactive Jamf Connect troubleshooting menu. Requires sudo."
@@ -400,9 +419,6 @@ if [ "$EUID" -ne 0 ]; then
   exit 1
 fi
 
-##############################################################################
-# Pre-compute OS version status
-##############################################################################
 CURRENT_OS_VERSION="$(sw_vers -productVersion)"
 if version_gt "$MIN_OS_VERSION" "$CURRENT_OS_VERSION"; then
   OS_STATUS_MSG="${yellow}Warning: macOS version ${CURRENT_OS_VERSION} is less than the minimum requirement of ${MIN_OS_VERSION}.${nc}"
@@ -410,11 +426,13 @@ else
   OS_STATUS_MSG="${green}macOS version ${CURRENT_OS_VERSION} meets the minimum requirement of ${MIN_OS_VERSION}.${nc}"
 fi
 
-# Check App Status
-# One aligned status line
+# ============================================================================
+# 3. Check App Status
+# ============================================================================
+# 3.1 status_line: One aligned status line
 status_line() { printf "  %-30s %s\n" "$1" "$2"; }
 
-# A cross-reference mismatch: TITLE, then detail lines. Counted in ISSUES.
+# 3.2 mismatch: A cross-reference mismatch: TITLE, then detail lines. Counted in ISSUES.
 mismatch() {
   local title="$1"; shift
   ISSUES=$((ISSUES + 1))
@@ -423,8 +441,14 @@ mismatch() {
   echo
 }
 
+# 3.3 check_app_status: menu 1. Check the app, LaunchAgent, PAM, daemon, login window and Kerberos
+#     state.
+# Reports any mismatch between them.
 check_app_status() {
   local jcmb jclw jcmb_primary jclw_primary daemon_file daemon_label loaded reg realm tickets ssp_ver app_ver
+# ============================================================================
+# 4. Profile Inspection
+# ============================================================================
   ISSUES=0
   echo -e "${purple}=== Check App Status ===${nc}"
   echo
@@ -519,7 +543,11 @@ check_app_status() {
   fi
 }
 
-# Validate License
+# ============================================================================
+# 5. Validate License
+# ============================================================================
+# 5.1 validate_license: menu 2. Check the license in the menu bar profile: status, expiration and
+#     grace period.
 validate_license() {
   echo -e "${purple}=== Validate License ===${nc}"
 
@@ -619,9 +647,11 @@ validate_license() {
   echo
 }
 
-# View Configured Profile Keys
 
-# Identity provider name | keys required in Menu Bar | keys required in Login Window
+# ============================================================================
+# 6. View Configured Profile Keys
+# ============================================================================
+# 6.1 idp_keys: Identity provider name | keys required in Menu Bar | keys required in Login Window
 idp_keys() {  # IDP_NAME menu|login
   local col=2
   [ "$2" = login ] && col=3
@@ -647,7 +677,8 @@ PingFederate|Provider ROPGID DiscoveryURL|OIDCProvider OIDCClientID OIDCDiscover
 TABLE
 }
 
-# Setting name|description (one row per key). Unknown keys fall back to the generic line.
+# 6.2 key_table: Setting name|description (one row per key). Unknown keys fall back to the generic
+#     line.
 key_table() {
   cat <<'TABLE'
 Provider|Specifies the name of your cloud identity provider
@@ -762,33 +793,38 @@ DisableUpdateWatcher|Login window remains installed during macOS updates (vs uni
 TABLE
 }
 
+# 6.3 key_description: print the description of a Jamf Connect setting. Args: key name.
 key_description() {  # KEY
   key_table | awk -F'|' -v k="$1" '
     $1 == k { sub(/^[^|]*\|/, ""); print; found = 1; exit }
     END { if (!found) print "Configuration setting for Jamf Connect" }'
 }
 
+# 6.4 show_all_descriptions: print the description of every known Jamf Connect setting.
 show_all_descriptions() {
   echo -e "${purple}=== Known Jamf Connect settings ===${nc}"
   key_table | awk -F'|' '{ printf "  %-30s %s\n", $1, $2 }'
   echo
 }
 
-##############################################################################
-# Profile Inspection
 # Works on installed managed-preference plists and on uploaded plist files.
-##############################################################################
 ISSUES=0
+# 6.5 ok: print a passing check line. Args: message.
 ok()   { echo -e "  ${green}✓${nc} $*"; }
+# 6.6 warn: print a warning line and count it as an issue. Args: message.
 warn() { echo -e "  ${yellow}⚠${nc}  $*"; ISSUES=$((ISSUES + 1)); }
+# 6.7 fail: print a failed check line and count it as an issue. Args: message.
 fail() { echo -e "  ${red}✗${nc} $*"; ISSUES=$((ISSUES + 1)); }
 
+# 6.8 plist_has: return 0 if a key exists in a plist. Args: plist path, key path.
 plist_has() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" >/dev/null 2>&1; }
+# 6.9 plist_get: print the value of a key in a plist. Args: plist path, key path.
 plist_get() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null; }
-# PlistBuddy prints "true" for booleans; defaults prints "1"
+# 6.10 plist_is_true: PlistBuddy prints "true" for booleans; defaults prints "1"
 plist_is_true() { case "$(plist_get "$1" "$2")" in true|1|YES) return 0 ;; *) return 1 ;; esac; }
 
-# Printable value for a key path. Secrets are only tested for presence, never read,
+# 6.11 display_value: Printable value for a key path. Secrets are only tested for presence, never
+#     read,
 # so they never reach a variable (and so never reach `set -x` output).
 # Multi-line PlistBuddy output is an array or dict, which is summarised.
 display_value() {  # FILE KEYPATH
@@ -805,6 +841,7 @@ display_value() {  # FILE KEYPATH
   esac
 }
 
+# 6.12 show_keys: print each configured key with its description. Args: file, key paths...
 show_keys() {  # FILE KEYPATH...  prints each configured key with its description
   local file="$1" path v
   shift
@@ -818,7 +855,7 @@ show_keys() {  # FILE KEYPATH...  prints each configured key with its descriptio
   done
 }
 
-# Top-level keys of a plist (Login Window settings are flat)
+# 6.13 top_level_keys: Top-level keys of a plist (Login Window settings are flat)
 top_level_keys() { defaults read "$1" 2>/dev/null | awk '/^    [A-Za-z]/ { print $1 }'; }
 
 MENU_KEY_PATHS=(
@@ -830,6 +867,7 @@ MENU_KEY_PATHS=(
   Appearance:ShowWelcomeWindow Appearance:MenubarIcon HiddenMenuItems CustomMenuItems
 )
 
+# 6.14 okta_engine: print the display name of an Okta provider type. Args: provider name.
 okta_engine() {  # IDP_NAME
   case "$1" in
     OktaIdentityEngine) echo "Identity Engine" ;;
@@ -838,6 +876,7 @@ okta_engine() {  # IDP_NAME
   esac
 }
 
+# 6.15 okta_requirements: print the setup requirements for an Okta provider. Args: provider name.
 okta_requirements() {  # IDP_NAME
   case "$1" in
     OktaIdentityEngine)
@@ -847,7 +886,7 @@ okta_requirements() {  # IDP_NAME
   esac
 }
 
-# PI110629: LicenseFile must be stored as <data>, not <string>
+# 6.16 check_license: PI110629: LicenseFile must be stored as <data>, not <string>
 check_license() {  # FILE LABEL
   local file="$1" label="$2"
   [ -f "$file" ] && plist_has "$file" LicenseFile || return 0
@@ -860,6 +899,8 @@ check_license() {  # FILE LABEL
   fi
 }
 
+# 6.17 check_quoted_paths: report values wrapped in quotes, which stop branding from loading. Args:
+#     file, label, key paths...
 check_quoted_paths() {  # FILE LABEL KEY...
   local file="$1" label="$2" key v
   shift 2
@@ -871,6 +912,8 @@ check_quoted_paths() {  # FILE LABEL KEY...
   done
 }
 
+# 6.18 check_min_keys: report whether each required key is set. Args: file, key prefix,
+#     space-separated key names.
 check_min_keys() {  # FILE PREFIX "KEY ..."   PREFIX is IdPSettings: for Menu Bar, empty for Login Window
   local file="$1" prefix="$2" key
   for key in $3; do
@@ -882,6 +925,7 @@ check_min_keys() {  # FILE PREFIX "KEY ..."   PREFIX is IdPSettings: for Menu Ba
   done
 }
 
+# 6.19 validate_menu_profile: check the required keys for a Menu Bar profile. Args: file.
 validate_menu_profile() {  # FILE
   local file="$1" idp
   idp="$(plist_get "$file" IdPSettings:Provider)"
@@ -891,6 +935,7 @@ validate_menu_profile() {  # FILE
   check_quoted_paths "$file" "Menu Bar" BackgroundImage BackgroundImagePath LoginLogo LoginLogoPath Icon IconPath
 }
 
+# 6.20 validate_login_profile: check the required keys for a Login Window profile. Args: file.
 validate_login_profile() {  # FILE
   local file="$1" idp redirect scopes
   idp="$(plist_get "$file" OIDCProvider)"
@@ -919,7 +964,7 @@ validate_login_profile() {  # FILE
   fi
 }
 
-# Shows one profile's settings, then checks it. KIND is menu or login.
+# 6.21 inspect_profile: Shows one profile's settings, then checks it. KIND is menu or login.
 inspect_profile() {  # FILE KIND
   local file="$1" kind="$2" keys
   ISSUES=0
@@ -946,6 +991,8 @@ inspect_profile() {  # FILE KIND
   echo
 }
 
+# 6.22 inspect_installed: inspect an installed profile, or say it is missing. Args: file, kind (menu
+#     or login).
 inspect_installed() {  # FILE KIND
   if [ -f "$1" ]; then
     inspect_profile "$1" "$2"
@@ -955,7 +1002,8 @@ inspect_installed() {  # FILE KIND
   fi
 }
 
-# Validates a plist the user picked or pasted. Signed and .mobileconfig files can't be checked.
+# 6.23 inspect_uploaded: Validates a plist the user picked or pasted. Signed and .mobileconfig files
+#     can't be checked.
 inspect_uploaded() {  # FILE
   local file="$1" found=0
   if ! plutil -lint "$file" >/dev/null 2>&1; then
@@ -982,6 +1030,8 @@ inspect_uploaded() {  # FILE
   fi
 }
 
+# 6.24 upload_profile: get a profile from the user, by file picker or pasted XML, and save it in the
+#     temp folder.
 upload_profile() {
   local how line picked src="$TMP_DIR/upload.plist"
   echo "  1. Select file (opens file picker)"
@@ -1015,6 +1065,7 @@ upload_profile() {
   inspect_uploaded "$src"
 }
 
+# 6.25 inspect_profiles: menu 3. Choose an installed or uploaded profile to inspect.
 inspect_profiles() {
   echo -e "${purple}=== Inspect Jamf Connect Profiles ===${nc}"
   echo "  1. Menu Bar (installed)"
@@ -1047,7 +1098,10 @@ inspect_profiles() {
   esac
 }
 
-# Modify Login Window Settings
+# ============================================================================
+# 7. Modify Login Window Settings
+# ============================================================================
+# 7.1 modify_login_window: menu 11. Turn the Jamf Connect login window on or off with authchanger.
 modify_login_window() {
   echo -e "${purple}=== Modify Login Window Settings ===${nc}"
 
@@ -1089,8 +1143,12 @@ modify_login_window() {
   esac
 }
 
-# Collect Historical Debug Logs
 
+# ============================================================================
+# 8. Collect Historical Debug Logs
+# ============================================================================
+# 8.1 find_jamfconnect_command: print the path of the jamfconnect command-line tool, or nothing if
+#     it is not found.
 find_jamfconnect_command() {
   if [ -x "/usr/local/bin/jamfconnect" ]; then
     echo "/usr/local/bin/jamfconnect"
@@ -1101,7 +1159,7 @@ find_jamfconnect_command() {
   fi
 }
 
-# Historical unified log for one predicate: jc_log FILE PREDICATE SPAN (e.g. 1d, 1h)
+# 8.2 jc_log: Historical unified log for one predicate: jc_log FILE PREDICATE SPAN (e.g. 1d, 1h)
 jc_log() { log show --style compact --debug --last "$3" --predicate "$2" > "$1" 2>&1; }
 
 PRED_MENU='subsystem == "com.jamf.connect"'
@@ -1109,10 +1167,10 @@ PRED_LOGIN='subsystem == "com.jamf.connect.login"'
 PRED_PRIV='((subsystem == "com.jamf.connect.daemon") OR (subsystem == "com.jamf.connect")) && (category == "PrivilegeElevation")'
 PRED_HEIMDAL='subsystem == "com.apple.Heimdal"'
 
-# Copies a file into the log folder if it exists
+# 8.3 copy_if_present: Copies a file into the log folder if it exists
 copy_if_present() { [ -f "$1" ] && [ ! -L "$1" ] && cp "$1" "$2/" && echo "  ✓ Copied $(basename "$1")"; }
 
-# Official Jamf Connect collection (last 30 minutes)
+# 8.4 collect_official_logs: Official Jamf Connect collection (last 30 minutes)
 collect_official_logs() {
   local cmd
   cmd="$(find_jamfconnect_command)"
@@ -1131,7 +1189,7 @@ collect_official_logs() {
   echo
 }
 
-# Full snapshot: unified logs, files, Kerberos and profile state
+# 8.5 collect_full_snapshot: Full snapshot: unified logs, files, Kerberos and profile state
 collect_full_snapshot() {
   local log_dir consoleUser homePath statePlist promo_count prefs
   log_dir="$(prompt_log_dir)" || return
@@ -1176,6 +1234,7 @@ collect_full_snapshot() {
   echo
 }
 
+# 8.6 stream_logs: show live logs for one Jamf Connect component until Ctrl-C. Part of menu 4.
 stream_logs() {
   echo -e "${cyan}=== Live Log Streaming (Ctrl-C to stop) ===${nc}"
   echo "  1. Menu Bar   2. Login Window   3. All Jamf Connect   4. Kerberos (Heimdal)   5. Privilege Elevation"
@@ -1192,6 +1251,7 @@ stream_logs() {
   echo
 }
 
+# 8.7 collect_logs: menu 4. Collect logs in the chosen form and save them to a folder.
 collect_logs() {
   local log_dir opt
   echo -e "${purple}=== Collect Logs ===${nc}"
@@ -1217,7 +1277,9 @@ MENU
   esac
 }
 
-# Documentation & Resources
+# ============================================================================
+# 9. Documentation and Resources
+# ============================================================================
 # Documentation links: "=== Section ===" headers and "Label|URL" rows
 DOC_LINKS=(
   "=== Jamf Connect documentation ==="
@@ -1234,6 +1296,7 @@ DOC_LINKS=(
   "Jamf Connect GitHub repository|https://github.com/jamf/jamfconnect"
 )
 
+# 9.1 open_docs: menu 14. Open a documentation link from the list.
 open_docs() {
   local entry n=0 choice found=0
   echo -e "${purple}=== Documentation & Resources ===${nc}"
@@ -1270,8 +1333,11 @@ open_docs() {
   echo
 }
 
-# Check Local Network Permission (TCC) - Enhanced
-# TCC status of the Local Network permission in one database. Prints Allowed, Denied,
+# ============================================================================
+# 10. Check Local Network Permission
+# ============================================================================
+# 10.1 tcc_status: TCC status of the Local Network permission in one database. Prints Allowed,
+#     Denied,
 # Not Configured, Unknown, or Unable to Check (the database can't be read, usually no Full Disk Access)
 tcc_status() {  # DB BUNDLE_ID
   local db="$1" bundle="$2" schema row
@@ -1287,6 +1353,9 @@ tcc_status() {  # DB BUNDLE_ID
   fi
 }
 
+# 10.2 check_local_network: check the Local Network permission for Jamf Connect apps (macOS 14 and
+#     later).
+# Part of menu 5.
 check_local_network() {
   local bundle cuser user_home user_s sys_s overall
   echo -e "${purple}=== Local Network Permission Check ===${nc}"
@@ -1347,7 +1416,10 @@ check_local_network() {
   echo
 }
 
-# Kerberos Troubleshooting (Advanced)
+# ============================================================================
+# 11. Kerberos Troubleshooting
+# ============================================================================
+# 11.1 kerberos_troubleshooting: run Kerberos diagnostics for Jamf Connect. Part of menu 5.
 kerberos_troubleshooting() {
   echo -e "${purple}=== Kerberos Troubleshooting ===${nc}"
   echo "Advanced Kerberos diagnostics for Jamf Connect"
@@ -1618,7 +1690,10 @@ kerberos_troubleshooting() {
   echo
 }
 
-# Privilege Elevation Control
+# ============================================================================
+# 12. Privilege Elevation Control
+# ============================================================================
+# 12.1 privilege_elevation: menu 12. Control privilege elevation from the command line.
 privilege_elevation() {
   echo -e "${purple}=== Privilege Elevation Control ===${nc}"
   echo "Control privilege elevation via command line"
@@ -1716,7 +1791,11 @@ privilege_elevation() {
   echo
 }
 
-# Update Jamf Connect
+# ============================================================================
+# 13. Update Jamf Connect
+# ============================================================================
+# 13.1 update_jamf_connect: menu 15. Download and install the latest Jamf Connect, after
+#     confirmation.
 update_jamf_connect() {
   echo -e "${purple}=== Update Jamf Connect ===${nc}"
   if ! confirm "This will download and install the latest Jamf Connect. Proceed? (y/n): "; then
@@ -1781,9 +1860,14 @@ update_jamf_connect() {
   echo
 }
 
-# Comprehensive User Analysis & MDM Status
+# ============================================================================
+# 14. User Analysis and MDM Status
+# ============================================================================
+# 14.1 is_admin_user: return 0 if the user is in the admin group. Args: user name.
 is_admin_user() { dsmemberutil checkmembership -U "$1" -G admin 2>/dev/null | grep -q "user is a member"; }
 
+# 14.2 print_jc_user: print one Jamf Connect user, with identity provider and admin status. Args:
+#     user name.
 print_jc_user() {  # USER: a Jamf Connect account with its identity attributes
   local idp="Unknown" pair label var
   check_jamf_connect_attributes "$1"
@@ -1801,6 +1885,8 @@ print_jc_user() {  # USER: a Jamf Connect account with its identity attributes
   echo
 }
 
+# 14.3 print_unmigrated_user: print one local account not yet migrated to Jamf Connect. Args: user
+#     name.
 print_unmigrated_user() {  # USER
   local tag
   tag="$(check_mobile_account "$1" && echo "[Mobile]" || echo "[Local]")"
@@ -1808,6 +1894,8 @@ print_unmigrated_user() {  # USER
   echo
 }
 
+# 14.4 print_mobile_user: print one mobile account, and whether it has Jamf Connect. Args: user
+#     name.
 print_mobile_user() {  # USER: AD mobile account, to demobilize before unbinding
   local jc
   jc="$(check_jamf_connect_attributes "$1" && echo "${green}[Has JC]${nc}" || echo "${yellow}[No JC]${nc}")"
@@ -1817,7 +1905,8 @@ print_mobile_user() {  # USER: AD mobile account, to demobilize before unbinding
   echo
 }
 
-# print_group TITLE FUNCTION USER...
+# 14.5 print_group: print a titled list of users, using a function for each one. Args: title,
+#     function, users...
 print_group() {
   local title="$1" fn="$2" u
   shift 2
@@ -1827,6 +1916,7 @@ print_group() {
   for u in "$@"; do "$fn" "$u"; done
 }
 
+# 14.6 user_analysis: menu 13. Group users by Jamf Connect status and show MDM status.
 user_analysis() {
   local consoleuser user_enrollment total=0 u pct=0 filled
   local -a jc_list=() unmigrated_list=() mobile_list=()
@@ -1966,7 +2056,10 @@ TXT
   echo
 }
 
-# Uninstall Jamf Connect
+# ============================================================================
+# 15. Uninstall Jamf Connect
+# ============================================================================
+# 15.1 uninstall_jamf_connect: menu 16. Remove Jamf Connect, after confirmation.
 uninstall_jamf_connect() {
   echo -e "${purple}=== Uninstall Jamf Connect ===${nc}"
   if ! confirm "This will remove Jamf Connect apps, login components, related data, and Self Service+ (/Applications/Self Service+.app). Proceed? (y/n): "; then
@@ -2145,8 +2238,10 @@ EOFDEFAULTS
   echo
 }
 
-# Exit
-# Restart Jamf Connect Services
+# ============================================================================
+# 16. Restart Services
+# ============================================================================
+# 16.1 restart_services: menu 6. Restart the Jamf Connect services.
 restart_services() {
   echo -e "${purple}=== Restart Jamf Connect Services ===${nc}"
   echo
@@ -2205,7 +2300,10 @@ restart_services() {
   echo
 }
 
-# Clear Kerberos Tickets
+# ============================================================================
+# 17. Clear Kerberos Tickets
+# ============================================================================
+# 17.1 clear_kerberos: menu 7. Destroy the current user's Kerberos tickets, after confirmation.
 clear_kerberos() {
   echo -e "${purple}=== Clear Kerberos Tickets ===${nc}"
   echo
@@ -2239,7 +2337,10 @@ clear_kerberos() {
   echo
 }
 
-# Reset Keychain Items
+# ============================================================================
+# 18. Reset Keychain Items
+# ============================================================================
+# 18.1 reset_keychain: menu 8. Reset the Jamf Connect keychain items, after confirmation.
 reset_keychain() {
   echo -e "${purple}=== Reset Keychain Items ===${nc}"
   echo
@@ -2282,7 +2383,10 @@ reset_keychain() {
   echo
 }
 
-# Force Password Prompt
+# ============================================================================
+# 19. Force Password Prompt
+# ============================================================================
+# 19.1 force_password_prompt: menu 9. Make Jamf Connect ask for the password at the next sign-in.
 force_password_prompt() {
   echo -e "${purple}=== Force Password Prompt ===${nc}"
   echo
@@ -2318,7 +2422,10 @@ force_password_prompt() {
   echo
 }
 
-# Fix Authorization Database
+# ============================================================================
+# 20. Fix Authorization Database
+# ============================================================================
+# 20.1 fix_authdb: menu 10. Repair the authorization database with authchanger.
 fix_authdb() {
   echo -e "${purple}=== Fix Authorization Database ===${nc}"
   echo
@@ -2405,14 +2512,15 @@ fix_authdb() {
   echo
 }
 
+# 20.2 exit_script: exit the script with status 0.
 exit_script() {
   echo -e "${red}Exiting JCP v${SCRIPT_VERSION}...${nc}"
   exit 0
 }
 
-##############################################################################
-# Menu / Main Loop
-##############################################################################
+# ============================================================================
+# 21. Menu
+# ============================================================================
 # Menu: "=== Section ===" headers and "Label|function" items. Numbers follow the order here.
 MENU_ITEMS=(
   "=== Information & Diagnostics ==="
@@ -2439,8 +2547,10 @@ MENU_ITEMS=(
   "Exit|exit_script"
 )
 
+# 21.1 kerberos_and_network: run the Kerberos and Local Network checks. This is menu 5.
 kerberos_and_network() { kerberos_troubleshooting; check_local_network; }
 
+# 21.2 print_menu: show the menu and run the item the user picks.
 print_menu() {
   local entry n=0 choice
   echo -e "${purple}Jamf Connect Troubleshooting v${SCRIPT_VERSION} ${yellow}[BETA]${nc}"
@@ -2470,9 +2580,9 @@ print_menu() {
   echo
 }
 
-##############################################################################
-# Main Execution
-##############################################################################
+# ============================================================================
+# 22. Main
+# ============================================================================
 # Main loop
 while true; do
   print_menu
