@@ -208,11 +208,9 @@ MIT License. See [LICENSE](LICENSE).
 
 ---
 
-## 👥 Credits
+## Author
 
-**Author:** Ellie Romero (Sunshine)
-**GitHub:** [@SudoSunshine](https://github.com/SudoSunshine)
-
+Ellie Romero ([@SudoSunshine](https://github.com/SudoSunshine))
 ---
 
 ## 📚 Documentation
